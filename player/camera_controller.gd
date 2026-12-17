@@ -2,16 +2,13 @@ class_name CameraController extends Node3D
 
 enum CAMERA_PIVOT { OVER_SHOULDER, THIRD_PERSON }
 
-## زاوية الكاميرا من فوق (60 = من فوق تقريبا، 90 = فوق الراس تماما)
-@export_range(30.0, 90.0) var top_angle_deg := 62.0
-## بعد الكاميرا عن اللاعب
-@export_range(4.0, 40.0) var camera_distance := 13.0
-## هل يقدر اللاعب يدور الكاميرا بالسحب؟
-@export var allow_rotation := false
 @export var invert_mouse_y := false
 @export_range(0.0, 1.0) var mouse_sensitivity := 0.25
 @export_range(0.0, 8.0) var joystick_sensitivity := 2.0
+## Camera swipe speed on touch screens. Lower = slower rotation.
 @export_range(0.01, 1.0) var touch_sensitivity := 0.18
+@export var tilt_upper_limit := deg_to_rad(-60.0)
+@export var tilt_lower_limit := deg_to_rad(60.0)
 
 @onready var camera: Camera3D = $PlayerCamera
 @onready var _over_shoulder_pivot: Node3D = $CameraOverShoulderPivot
@@ -24,28 +21,34 @@ var _aim_collider: Node
 var _pivot: Node3D
 var _current_pivot_type: CAMERA_PIVOT
 var _rotation_input: float
+var _tilt_input: float
+var _mouse_input := false
 var _offset: Vector3
 var _anchor: CharacterBody3D
 var _euler_rotation: Vector3
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not allow_rotation:
-		return
 	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		_rotation_input = -event.relative.x * mouse_sensitivity
+		_tilt_input = -event.relative.y * mouse_sensitivity
 	elif event is InputEventScreenDrag and OS.has_feature("android"):
 		var screen_size := get_viewport().get_visible_rect().size
+		# Reserve the lower-right area for action buttons; camera control is the upper-right swipe zone.
 		if event.position.x >= screen_size.x * 0.38 and event.position.y <= screen_size.y * 0.72:
 			_rotation_input = -event.relative.x * touch_sensitivity
+			_tilt_input = -event.relative.y * touch_sensitivity
 
 
 func _process(delta: float) -> void:
 	if not _anchor:
 		return
 
-	if allow_rotation:
-		_rotation_input += Input.get_action_raw_strength("camera_left") - Input.get_action_raw_strength("camera_right")
+	_rotation_input += Input.get_action_raw_strength("camera_left") - Input.get_action_raw_strength("camera_right")
+	_tilt_input += Input.get_action_raw_strength("camera_up") - Input.get_action_raw_strength("camera_down")
+
+	if invert_mouse_y:
+		_tilt_input *= -1
 
 	if _camera_raycast.is_colliding():
 		_aim_target = _camera_raycast.get_collision_point()
@@ -54,27 +57,29 @@ func _process(delta: float) -> void:
 		_aim_target = _camera_raycast.global_transform * _camera_raycast.target_position
 		_aim_collider = null
 
+	# Set camera controller to current ground level for the character
 	var target_position := _anchor.global_position + _offset
 	target_position.y = lerp(global_position.y, _anchor._ground_height, 0.1)
 	global_position = target_position
 
-	# زاوية ثابتة من فوق
-	_euler_rotation.x = -deg_to_rad(top_angle_deg)
+	# Rotates camera using euler rotation
+	_euler_rotation.x += _tilt_input * delta
+	_euler_rotation.x = clamp(_euler_rotation.x, tilt_lower_limit, tilt_upper_limit)
 	_euler_rotation.y += _rotation_input * delta
+
 	transform.basis = Basis.from_euler(_euler_rotation)
 
 	camera.global_transform = _pivot.global_transform
 	camera.rotation.z = 0
 
 	_rotation_input = 0.0
+	_tilt_input = 0.0
 
 
 func setup(anchor: CharacterBody3D) -> void:
 	_anchor = anchor
 	global_transform = _anchor.global_transform
 	_offset = global_transform.origin - anchor.global_transform.origin
-	_camera_spring_arm.spring_length = camera_distance
-	_euler_rotation = Vector3(-deg_to_rad(top_angle_deg), global_rotation.y, 0.0)
 	set_pivot(CAMERA_PIVOT.THIRD_PERSON)
 	camera.global_transform = camera.global_transform.interpolate_with(_pivot.global_transform, 0.1)
 	_camera_spring_arm.add_excluded_object(_anchor.get_rid())
