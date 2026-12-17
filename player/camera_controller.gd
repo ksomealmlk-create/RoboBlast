@@ -5,6 +5,8 @@ enum CAMERA_PIVOT { OVER_SHOULDER, THIRD_PERSON }
 @export var invert_mouse_y := false
 @export_range(0.0, 1.0) var mouse_sensitivity := 0.25
 @export_range(0.0, 8.0) var joystick_sensitivity := 2.0
+## Camera swipe speed on touch screens. Lower = slower rotation.
+@export_range(0.01, 1.0) var touch_sensitivity := 0.18
 @export var tilt_upper_limit := deg_to_rad(-60.0)
 @export var tilt_lower_limit := deg_to_rad(60.0)
 
@@ -34,8 +36,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		var screen_size := get_viewport().get_visible_rect().size
 		# Reserve the lower-right area for action buttons; camera control is the upper-right swipe zone.
 		if event.position.x >= screen_size.x * 0.38 and event.position.y <= screen_size.y * 0.72:
-			_rotation_input = -event.relative.x * mouse_sensitivity * 2.0
-			_tilt_input = -event.relative.y * mouse_sensitivity * 2.0
+			_rotation_input = -event.relative.x * touch_sensitivity
+			_tilt_input = -event.relative.y * touch_sensitivity
 
 
 func _process(delta: float) -> void:
