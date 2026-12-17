@@ -12,7 +12,7 @@ env:
 jobs:
   build-android:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -23,33 +23,55 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
+      # The GitHub runner already ships with the Android SDK, so no extra setup action is needed.
+      - name: Install missing Android SDK packages
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "cmdline-tools;latest" \
-            "build-tools;35.0.1" "build-tools;36.1.0" \
-            "platforms;android-35" "platforms;android-36" \
-            "cmake;3.10.2.4988404" "ndk;28.1.13356709"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          need=()
+          [ -d "$SDK/platform-tools" ] || need+=("platform-tools")
+          [ -d "$SDK/build-tools/35.0.1" ] || need+=("build-tools;35.0.1")
+          [ -d "$SDK/build-tools/36.1.0" ] || need+=("build-tools;36.1.0")
+          [ -d "$SDK/platforms/android-35" ] || need+=("platforms;android-35")
+          [ -d "$SDK/platforms/android-36" ] || need+=("platforms;android-36")
+          echo "Missing packages: ${need[*]:-none}"
+          if [ ${#need[@]} -gt 0 ]; then
+            sudo -E "$SM" --sdk_root="$SDK" --licenses < <(yes) > /dev/null || true
+            sudo -E "$SM" --sdk_root="$SDK" "${need[@]}" < <(yes)
+          fi
 
-      - name: Download Godot and export templates
+      - name: Cache Godot and Android export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot-bin
+            ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}
+          key: godot-${{ env.GODOT_VERSION }}-android-v1
+
+      - name: Download Godot and Android export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "$HOME/.local/share/godot/export_templates/$GODOT_TEMPLATES_DIR"
+          mkdir -p "$HOME/godot-bin" "$HOME/.local/share/godot/export_templates/$GODOT_TEMPLATES_DIR"
           wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -O godot.zip
-          unzip -q godot.zip -d godot-bin
-          sudo install "godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64" /usr/local/bin/godot
+          unzip -q godot.zip -d "$HOME/godot-bin"
           wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -O templates.tpz
-          unzip -q templates.tpz -d templates
+          # Only the Android templates are needed.
+          unzip -q templates.tpz 'templates/android_*' 'templates/version.txt' -d templates
           cp -a templates/templates/. "$HOME/.local/share/godot/export_templates/$GODOT_TEMPLATES_DIR/"
+          rm -f godot.zip templates.tpz
+          ls "$HOME/.local/share/godot/export_templates/$GODOT_TEMPLATES_DIR/"
+
+      - name: Install Godot
+        run: |
+          sudo install "$HOME/godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64" /usr/local/bin/godot
           godot --version
 
       - name: Configure Godot for Android export
         run: |
-          SDK_PATH="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           mkdir -p "$HOME/.android" "$HOME/.config/godot"
-          keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
+          keytool -genkeypair -keystore "$HOME/.android/debug.keystore" \
             -storepass android -keypass android -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
@@ -57,14 +79,13 @@ jobs:
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
-          export/android/android_sdk_path = "$SDK_PATH"
+          export/android/android_sdk_path = "$ANDROID_HOME"
           export/android/java_sdk_path = "$JAVA_HOME"
           export/android/debug_keystore = "$HOME/.android/debug.keystore"
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           SETTINGS
           cp "$HOME/.config/godot/editor_settings-4.7.tres" "$HOME/.config/godot/editor_settings-4.tres"
-          echo "ANDROID_HOME=$SDK_PATH" >> "$GITHUB_ENV"
           echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
           echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
           echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
